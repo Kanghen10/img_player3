@@ -1,75 +1,109 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
-  <title>CCTV Stream Fullscreen</title>
-  <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: black;
-      height: 100%;
-      overflow: hidden;
-    }
-
-    #player {
-      display: none;
-      width: 100vw;
-      height: 100vh;
-      object-fit: contain;
-      background: black;
-    }
-
-    #message {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      color: white;
-      font-size: 1.4em;
-      text-align: center;
-      z-index: 10;
-    }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>IMG Stream Fullscreen</title>
+<style>
+  html, body { margin: 0; padding: 0; background: black; height: 100%; overflow: hidden; }
+  #player { display: none; width: 100vw; height: 100vh; object-fit: contain; background: black; }
+  #message { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+             color: white; font-size: 1.4em; text-align: center; z-index: 10; }
+</style>
 </head>
 <body>
-  <div id="message">Memuat stream CCTV...</div>
-  <img id="player" alt="CCTV Stream" />
+<div id="message">Memuat stream gambar CCTV...</div>
+<img id="player" alt="CCTV Snapshot" />
 
-  <script>
-    const hash = window.location.hash.substring(1);
-    const streamUrl = decodeURIComponent(hash);
-    const img = document.getElementById("player");
-    const msg = document.getElementById("message");
+<script>
+  const hash = window.location.hash.substring(1);
+  let imageUrl;
+  try { imageUrl = decodeURIComponent(hash); } catch (e) { imageUrl = hash; }
+  const img = document.getElementById("player");
+  const msg = document.getElementById("message");
 
-    function enterFullscreen() {
-      const elem = document.documentElement;
-      if (elem.requestFullscreen) elem.requestFullscreen();
-      else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
-      else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
-    }
+  function enterFullscreen() {
+    const elem = document.documentElement;
+    if (elem.requestFullscreen) elem.requestFullscreen().catch(() => {});
+    else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
+    else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
+  }
 
-    if (!streamUrl || !streamUrl.startsWith("http")) {
-      msg.innerHTML = "URL stream tidak ditemukan.<br>Gunakan format:<br><code>#http://link-stream</code>";
-    } else {
-      img.src = streamUrl;
+  function showMsg(text) { msg.innerText = text; msg.style.display = "block"; }
+  function hideMsg() { msg.style.display = "none"; img.style.display = "block"; }
 
-      img.onload = () => {
-        msg.style.display = "none";
+  // Cek token JWT (ZoneMinder dll.) — kalau sudah kedaluwarsa, beri tahu dengan jelas
+  function tokenExpired(url) {
+    try {
+      const t = new URL(url).searchParams.get("token");
+      if (!t || t.split(".").length !== 3) return null;
+      const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+      if (!p.exp) return null;
+      return { expired: Date.now() / 1000 > p.exp, exp: new Date(p.exp * 1000) };
+    } catch (e) { return null; }
+  }
+
+  // MJPEG = aliran gambar terus-menerus dalam SATU koneksi (ZoneMinder nph-zms mode=jpeg,
+  // kamera IP .mjpg/video.cgi, dll.). Ini TIDAK boleh di-refresh tiap 3 detik:
+  // refresh memutus stream dan membuka koneksi baru terus, sehingga gambar tidak pernah tampil.
+  function isMjpeg(url) {
+    const u = url.toLowerCase();
+    if (/nph-zms/.test(u)) return !/mode=single/.test(u);   // ZoneMinder: mode=single = snapshot
+    return /mjpe?g|video\.cgi|faststream|action=stream|\/stream(\?|$)/.test(u);
+  }
+
+  if (!imageUrl || !imageUrl.startsWith("http")) {
+    msg.innerHTML = "URL gambar tidak ditemukan.<br>Gunakan format:<br><code>#http://link-gambar</code>";
+  } else {
+    const tok = tokenExpired(imageUrl);
+    if (tok && tok.expired) {
+      showMsg("Token link CCTV sudah kedaluwarsa (" + tok.exp.toLocaleString("id-ID") +
+              ").\nAmbil link baru dari situs resmi CCTV-nya.");
+    } else if (isMjpeg(imageUrl)) {
+      // ---- Mode MJPEG: pasang sekali, sambung ulang hanya jika putus ----
+      let retryTimer = null, watchdog = null;
+      const startStream = () => {
+        clearTimeout(retryTimer);
+        img.onload = hideMsg;
+        img.onerror = () => {
+          const t = tokenExpired(imageUrl);
+          if (t && t.expired) {
+            showMsg("Token link CCTV sudah kedaluwarsa.\nAmbil link baru dari situs resmi CCTV-nya.");
+            img.style.display = "none";
+            return;
+          }
+          if (!img.naturalWidth) { img.style.display = "none"; showMsg("CCTV sedang Offline\nmencoba lagi..."); }
+          retryTimer = setTimeout(startStream, 5000);
+        };
+        img.src = imageUrl + (imageUrl.includes("?") ? "&" : "?") + "ts=" + Date.now();
         img.style.display = "block";
       };
-
-      img.onerror = () => {
-        msg.innerText = "CCTV sedang Offline atau tidak dapat diakses";
-        msg.style.display = "block";
-        img.style.display = "none";
-      };
-
-      window.addEventListener("load", () => {
-        setTimeout(enterFullscreen, 300);
-      });
+      startStream();
+      // Jika gambar belum muncul setelah 15 detik, coba sambung ulang
+      watchdog = setInterval(() => { if (!img.naturalWidth) startStream(); }, 15000);
+      window.addEventListener("load", () => { setTimeout(enterFullscreen, 100); });
+    } else {
+      // ---- Mode snapshot: refresh tiap 3 detik (seperti semula), tanpa kedip ----
+      img.style.display = "block";
+      msg.style.display = "none";
+      let fails = 0, busy = false;
+      function refreshImage() {
+        if (busy) return;
+        busy = true;
+        const urlWithTimestamp = imageUrl + (imageUrl.includes('?') ? '&' : '?') + 'ts=' + Date.now();
+        const pre = new Image();               // muat di belakang, baru tukar setelah siap
+        pre.onload = () => { busy = false; fails = 0; img.src = pre.src; hideMsg(); };
+        pre.onerror = () => {
+          busy = false; fails++;
+          if (fails >= 3) { showMsg("CCTV sedang Offline"); img.style.display = "none"; }
+        };
+        pre.src = urlWithTimestamp;
+      }
+      refreshImage();
+      setInterval(refreshImage, 3000);
+      window.addEventListener("load", () => { setTimeout(enterFullscreen, 100); });
     }
-  </script>
+  }
+</script>
 </body>
 </html>
