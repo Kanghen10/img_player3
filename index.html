@@ -130,7 +130,19 @@
             img.style.display = "none";
             return;
           }
-          if (!img.naturalWidth) { img.style.display = "none"; showMsg("CCTV sedang Offline\nmencoba lagi..."); }
+          if (!img.naturalWidth) {
+            img.style.display = "none";
+            if (/nph-zms/i.test(imageUrl)) {
+              // Stream ZoneMinder biasanya hanya melayani situs resminya sendiri (token/sesi)
+              msg.innerHTML = "CCTV tidak bisa diputar langsung dari link server ini<br>" +
+                "(server hanya melayani situs resminya, token/sesi terbatas).<br><br>" +
+                "Gunakan link HALAMAN KAMERA resminya setelah tanda #, misalnya:<br>" +
+                "<code style='font-size:.8em'>#https://cctv-dishub.sukoharjokab.go.id/kamera/terminal-sukoharjo-53</code>";
+              msg.style.display = "block";
+            } else {
+              showMsg("CCTV sedang Offline\nmencoba lagi...");
+            }
+          }
           retryTimer = setTimeout(startStream, 5000);
         };
         img.src = imageUrl + (imageUrl.includes("?") ? "&" : "?") + "ts=" + Date.now();
