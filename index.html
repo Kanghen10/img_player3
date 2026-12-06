@@ -52,7 +52,65 @@
     return /mjpe?g|video\.cgi|faststream|action=stream|\/stream(\?|$)/.test(u);
   }
 
-  if (!imageUrl || !imageUrl.startsWith("http")) {
+  // Link YouTube (live/video) -> tampilkan lewat embed resmi YouTube
+  function youtubeId(url) {
+    try {
+      const u = new URL(url);
+      if (/(^|\.)youtu\.be$/.test(u.hostname)) return u.pathname.slice(1).split("/")[0];
+      if (/(^|\.)youtube(-nocookie)?\.com$/.test(u.hostname)) {
+        if (u.searchParams.get("v")) return u.searchParams.get("v");
+        const m = u.pathname.match(/^\/(live|embed|shorts)\/([\w-]{6,})/);
+        if (m) return m[2];
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  // Halaman web (bukan gambar/stream), mis. halaman kamera resmi
+  // https://cctv-dishub.sukoharjokab.go.id/kamera/terminal-sukoharjo-53
+  // -> dipasang utuh lewat iframe: stream tetap dari server Dishub, lewat situs resminya sendiri.
+  function isWebPage(url) {
+    try {
+      const u = new URL(url);
+      if (/\.(jpe?g|png|gif|webp|bmp|mjpe?g|cgi|m3u8)$/i.test(u.pathname)) return false;
+      if (/nph-zms|snapshot|image|jpeg|mjpg/i.test(u.pathname + u.search)) return false;
+      return /\/kamera\/|\.html?$|\/$/i.test(u.pathname) || u.pathname.indexOf(".") < 0;
+    } catch (e) { return false; }
+  }
+
+  const ytId = imageUrl && youtubeId(imageUrl);
+  if (imageUrl && imageUrl.startsWith("http") && !ytId && isWebPage(imageUrl)) {
+    img.remove();
+    msg.innerText = "Memuat halaman kamera resmi...";
+    const fr = document.createElement("iframe");
+    fr.src = imageUrl;
+    fr.allow = "autoplay; fullscreen; picture-in-picture";
+    fr.allowFullscreen = true;
+    fr.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:0;background:#000;";
+    fr.addEventListener("load", () => { msg.style.display = "none"; });
+    document.body.appendChild(fr);
+    // Jika situsnya melarang dipasang di iframe, halaman tetap kosong: beri tautan cadangan
+    setTimeout(() => {
+      msg.innerHTML = 'Jika tayangan tidak muncul, situs ini tidak mengizinkan dipasang di halaman lain.<br>' +
+                      '<a href="' + imageUrl.replace(/"/g, "&quot;") + '" target="_blank" rel="noopener" ' +
+                      'style="color:#7cf">Buka di situs resminya</a>';
+      msg.style.display = "block"; msg.style.top = "auto"; msg.style.bottom = "12px";
+      msg.style.transform = "translateX(-50%)"; msg.style.fontSize = "0.9em";
+      msg.style.background = "rgba(0,0,0,.6)"; msg.style.padding = "8px 12px"; msg.style.borderRadius = "6px";
+      setTimeout(() => { msg.style.display = "none"; }, 10000);
+    }, 6000);
+  } else if (ytId) {
+    img.remove();
+    msg.style.display = "none";
+    const fr = document.createElement("iframe");
+    fr.src = "https://www.youtube.com/embed/" + encodeURIComponent(ytId) +
+             "?autoplay=1&mute=1&playsinline=1&controls=1&rel=0";
+    fr.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+    fr.allowFullscreen = true;
+    fr.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:0;background:#000;";
+    document.body.appendChild(fr);
+    window.addEventListener("load", () => { setTimeout(enterFullscreen, 100); });
+  } else if (!imageUrl || !imageUrl.startsWith("http")) {
     msg.innerHTML = "URL gambar tidak ditemukan.<br>Gunakan format:<br><code>#http://link-gambar</code>";
   } else {
     const tok = tokenExpired(imageUrl);
